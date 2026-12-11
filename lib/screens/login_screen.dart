@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../app_state.dart';
@@ -134,7 +135,6 @@ class _SignupScreenState extends State<SignupScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white,
       body: Column(children: [
         const TopBar(),
         Expanded(
@@ -145,7 +145,7 @@ class _SignupScreenState extends State<SignupScreen> {
             Semantics(header: true, child: Text('Create your account', style: serif(30))),
             const SizedBox(height: 6),
             Text('Let us set up your personal finance assistant.',
-                style: sans(15, color: C.text2)),
+                style: sans(15, color: context.ink2)),
             const SizedBox(height: 20),
             AppField(label: 'Full name', controller: _name, hint: 'Your full name'),
             const SizedBox(height: 14),
@@ -168,7 +168,7 @@ class _SignupScreenState extends State<SignupScreen> {
                 onPressed: () => Navigator.of(context).pop(),
                 style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
                 child: Text('Already have an account? Log in',
-                    style: sans(15, w: FontWeight.w700, color: C.forest)),
+                    style: sans(15, w: FontWeight.w700, color: context.accent)),
               ),
             ),
           ]),
@@ -193,9 +193,28 @@ class OtpScreen extends StatefulWidget {
 class _OtpScreenState extends State<OtpScreen> {
   final _c = TextEditingController();
   final _f = FocusNode();
+  Timer? _timer;
+  int _left = 30;
+
+  @override
+  void initState() {
+    super.initState();
+    _startTimer();
+  }
+
+  void _startTimer() {
+    _timer?.cancel();
+    _left = 30;
+    _timer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) return;
+      setState(() => _left--);
+      if (_left <= 0) t.cancel();
+    });
+  }
 
   @override
   void dispose() {
+    _timer?.cancel();
     _c.dispose();
     _f.dispose();
     super.dispose();
@@ -224,7 +243,6 @@ class _OtpScreenState extends State<OtpScreen> {
   Widget build(BuildContext context) {
     final code = _c.text;
     return Scaffold(
-      backgroundColor: Colors.white,
       body: Column(children: [
         const TopBar(),
         Expanded(
@@ -232,7 +250,8 @@ class _OtpScreenState extends State<OtpScreen> {
             const BackLink(),
             Semantics(header: true, child: Text('Verify your number', style: serif(30))),
             const SizedBox(height: 6),
-            Text('Enter the 6-digit code we sent to $_shown.', style: sans(15, color: C.text2)),
+            Text('Enter the 6-digit code we sent to $_shown.',
+                style: sans(15, color: context.ink2)),
             const SizedBox(height: 20),
             Stack(children: [
               ExcludeSemantics(
@@ -245,10 +264,11 @@ class _OtpScreenState extends State<OtpScreen> {
                         height: 60,
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
-                          color: C.grey,
+                          color: context.field,
                           borderRadius: BorderRadius.circular(14),
                           border: Border.all(
-                              color: i == code.length ? Colors.black : C.grey, width: 2),
+                              color: i == code.length ? context.ink : context.field,
+                              width: 2),
                         ),
                         child: Text(i < code.length ? code[i] : '', style: serif(26)),
                       ),
@@ -278,15 +298,25 @@ class _OtpScreenState extends State<OtpScreen> {
             ]),
             const SizedBox(height: 14),
             Center(
-              child: TextButton(
-                onPressed: () => toast('Code sent again (demo).'),
-                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-                child: Text('Resend code', style: sans(14, w: FontWeight.w700, color: C.forest)),
-              ),
+              child: _left > 0
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      child: Text('Resend code in 0:${_left.toString().padLeft(2, '0')}',
+                          style: sans(14, color: context.ink2)),
+                    )
+                  : TextButton(
+                      onPressed: () {
+                        toast('Code sent again (demo).');
+                        setState(_startTimer);
+                      },
+                      style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                      child: Text('Resend code',
+                          style: sans(14, w: FontWeight.w700, color: context.accent)),
+                    ),
             ),
             Center(
                 child: Text('Demo: any 6-digit code works for now.',
-                    style: sans(13, color: C.text2))),
+                    style: sans(13, color: context.ink2))),
             const SizedBox(height: 20),
             AppButton('Verify', onPressed: _verify),
           ]),

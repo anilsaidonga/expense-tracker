@@ -112,6 +112,39 @@ void main() {
     expect(s.loggedIn, false);
   });
 
+  test('editing the account updates details without losing expenses', () async {
+    final s = await fresh();
+    await s.createProfile(
+        name: 'Asha Rao', mobileNumber: '9876543210', emailAddr: 'a@b.com');
+    await s.signIn();
+    await s.addExpense(exp(100));
+    await s.updateAccount(
+      name: 'Asha Sharma',
+      mobileNumber: '9123456780',
+      emailAddr: 'asha@example.com',
+      dobText: '1/2/1995',
+      genderText: 'Female',
+      salaryValue: 50000,
+      locationText: 'Hyderabad',
+    );
+    expect(s.fullName, 'Asha Sharma');
+    expect(s.mobile, '9123456780');
+    expect(s.email, 'asha@example.com');
+    expect(s.dob, '1/2/1995');
+    expect(s.gender, 'Female');
+    expect(s.salary, 50000);
+    expect(s.location, 'Hyderabad');
+    expect(s.expenses.length, 1);
+    expect(s.loggedIn, true);
+
+    final again = AppState();
+    await again.load();
+    expect(again.fullName, 'Asha Sharma');
+    expect(again.mobile, '9123456780');
+    expect(again.email, 'asha@example.com');
+    expect(again.location, 'Hyderabad');
+  });
+
   test('normMobile keeps the last 10 digits', () {
     expect(normMobile('+91 98765 43210'), '9876543210');
     expect(normMobile('98765-43210'), '9876543210');

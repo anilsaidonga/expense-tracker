@@ -5,7 +5,6 @@ import '../theme.dart';
 import '../widgets.dart';
 
 Widget _page(Widget child) => Scaffold(
-      backgroundColor: Colors.white,
       body: Column(children: [
         const TopBar(),
         Expanded(child: child),
@@ -24,7 +23,7 @@ class CategoriesScreen extends StatelessWidget {
       const BackLink(),
       Semantics(header: true, child: Text('Categories and limits', style: serif(30))),
       const SizedBox(height: 6),
-      Text('Tap Edit to change a name, a limit or its alerts.', style: sans(15, color: C.text2)),
+      Text('Tap Edit to change a name or a limit.', style: sans(15, color: context.ink2)),
       const SizedBox(height: 16),
       GreyCard(
         child: Column(children: [
@@ -41,8 +40,8 @@ class CategoriesScreen extends StatelessWidget {
                     onPressed: () => Navigator.of(context).push(MaterialPageRoute(
                         builder: (_) => EditCategoryScreen(category: s.categories[i]))),
                     style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.black,
-                        side: const BorderSide(color: Colors.black, width: 2),
+                        foregroundColor: context.ink,
+                        side: BorderSide(color: context.ink, width: 2),
                         minimumSize: const Size(64, 44),
                         padding: const EdgeInsets.symmetric(horizontal: 14),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22))),
@@ -188,7 +187,7 @@ class _EditCategoryScreenState extends State<EditCategoryScreen> {
             value: level,
             onChanged: (v) => setState(() => _level = v),
             helper: limV != null
-                ? "You'll be alerted at ${rupees(limV * level / 100)} of ${rupees(limV)}."
+                ? 'You will be alerted at ${rupees(limV * level / 100)} of ${rupees(limV)}.'
                 : 'Set a monthly limit to see the alert amount.',
           ),
         SettingRow(
@@ -215,10 +214,13 @@ class _EditCategoryScreenState extends State<EditCategoryScreen> {
                 nav.pop();
               }
             },
-            child: Text('Delete category', style: sans(15, w: FontWeight.w700, color: C.danger)),
+            child: Text('Delete category',
+                style: sans(15, w: FontWeight.w700, color: context.dangerColor)),
           ),
         ),
-        Center(child: Text('Its expenses move to Others.', style: sans(13, color: C.text2))),
+        Center(
+            child: Text('Its expenses move to Others.',
+                style: sans(13, color: context.ink2))),
       ],
     ]));
   }
@@ -298,7 +300,7 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
           ob
               ? 'Add or change categories. You can edit these later.'
               : 'Set a limit for each category. Leave empty for no limit.',
-          style: sans(15, color: C.text2)),
+          style: sans(15, color: context.ink2)),
       const SizedBox(height: 16),
       GreyCard(
         child: Column(children: [
@@ -313,6 +315,30 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
                     label: '${c.name} monthly limit',
                     controller: _ctrl(c),
                     onChanged: (_) => setState(() {})),
+                // Keep the same width for every row, with or without the
+                // delete button, so all money boxes line up.
+                SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: c.id == kOtherId
+                      ? null
+                      : IconButton(
+                          tooltip: 'Remove ${c.name}',
+                          padding: EdgeInsets.zero,
+                          onPressed: () async {
+                            final ok = await askYesNo(
+                                context,
+                                'Delete "${c.name}"?',
+                                'Its expenses will move to Others.',
+                                'Delete');
+                            if (!ok || !mounted) return;
+                            await s.deleteCategory(c.id);
+                            _c.remove(c.id)?.dispose();
+                            setState(() {});
+                          },
+                          icon: const Icon(Icons.close, size: 20),
+                        ),
+                ),
               ]),
             ),
           Align(
@@ -326,7 +352,8 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
                   setState(() {});
                 }
               },
-              child: Text('+ Add category', style: sans(14, w: FontWeight.w700, color: C.forest)),
+              child: Text('+ Add category',
+                  style: sans(14, w: FontWeight.w700, color: context.accent)),
             ),
           ),
         ]),
@@ -348,7 +375,8 @@ class _BudgetsScreenState extends State<BudgetsScreen> {
           child: TextButton(
             style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
             onPressed: () => finishOnboarding(context),
-            child: Text('Skip for now', style: sans(16, w: FontWeight.w700, color: C.forest)),
+            child: Text('Skip for now',
+                style: sans(16, w: FontWeight.w700, color: context.accent)),
           ),
         ),
       ],

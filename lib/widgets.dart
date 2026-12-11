@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -5,18 +6,107 @@ import 'app_state.dart';
 import 'models.dart';
 import 'theme.dart';
 
-final messengerKey = GlobalKey<ScaffoldMessengerState>();
+/// Used by [toast] to show messages above every screen.
+final navigatorKey = GlobalKey<NavigatorState>();
 
-/// Short message at the bottom. SnackBars are announced by screen readers.
+OverlayEntry? _toastEntry;
+
+/// Short message at the top of the screen. New messages replace the current one.
 void toast(String message) {
-  messengerKey.currentState
-    ?..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(
-      content: Text(message, style: sans(15, color: Colors.white)),
-      behavior: SnackBarBehavior.floating,
-      backgroundColor: C.black,
-      duration: const Duration(seconds: 5),
-    ));
+  final overlay = navigatorKey.currentState?.overlay;
+  if (overlay == null) return;
+  _toastEntry?.remove();
+  late final OverlayEntry entry;
+  entry = OverlayEntry(
+    builder: (_) => _TopToast(
+      message: message,
+      onDone: () {
+        if (_toastEntry == entry) {
+          entry.remove();
+          _toastEntry = null;
+        }
+      },
+    ),
+  );
+  _toastEntry = entry;
+  overlay.insert(entry);
+}
+
+class _TopToast extends StatefulWidget {
+  const _TopToast({required this.message, required this.onDone});
+  final String message;
+  final VoidCallback onDone;
+  @override
+  State<_TopToast> createState() => _TopToastState();
+}
+
+class _TopToastState extends State<_TopToast> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+  );
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _c.forward();
+    _timer = Timer(const Duration(seconds: 4), () async {
+      if (!mounted) return;
+      await _c.reverse();
+      if (mounted) widget.onDone();
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned(
+      top: MediaQuery.of(context).padding.top + 8,
+      left: 16,
+      right: 16,
+      child: IgnorePointer(
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(0, -0.35),
+            end: Offset.zero,
+          ).animate(CurvedAnimation(parent: _c, curve: Curves.easeOutCubic)),
+          child: FadeTransition(
+            opacity: _c,
+            child: Material(
+              color: Colors.transparent,
+              child: Semantics(
+                liveRegion: true,
+                container: true,
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                  decoration: BoxDecoration(
+                    color: C.black,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: C.mint, width: 1.5),
+                    boxShadow: const [
+                      BoxShadow(
+                          color: Color(0x33000000),
+                          blurRadius: 16,
+                          offset: Offset(0, 6)),
+                    ],
+                  ),
+                  child: Text(widget.message, style: sans(15, color: Colors.white)),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 Future<String?> askText(BuildContext context, String title, {String initial = ''}) {
@@ -55,8 +145,6 @@ Future<bool> askYesNo(BuildContext context, String title, String body, String ye
 
 double? parseMoney(String s) => double.tryParse(s.replaceAll(',', '').replaceAll('₹', '').trim());
 
-const _hint = Color(0xFF6B6B6B); // readable on white and on the grey cards
-
 // ---------------------------------------------------------------- layout
 
 class TopBar extends StatelessWidget {
@@ -79,7 +167,7 @@ class TopBar extends StatelessWidget {
         Expanded(
           child: Semantics(
             header: true,
-            child: Text(appName, style: sans(22, w: FontWeight.w700)),
+            child: Text(appName, style: sans(22, w: FontWeight.w700, color: Colors.black)),
           ),
         ),
         if (onBell != null)
@@ -130,7 +218,7 @@ class GreyCard extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         width: double.infinity,
         padding: padding,
-        decoration: BoxDecoration(color: C.grey, borderRadius: BorderRadius.circular(20)),
+        decoration: BoxDecoration(color: context.card, borderRadius: BorderRadius.circular(20)),
         child: child,
       );
 }
@@ -145,11 +233,25 @@ class AppButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
     final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(16));
-    final text = GoogleFonts.dmSans(fontSize: 16, fontWeight: FontWeight.w700);
     const min = Size.fromHeight(56); // grows with larger text sizes
     final outlined = kind == BtnKind.outline || kind == BtnKind.outlineDark;
-    final lineColor = kind == BtnKind.outline ? Colors.white : Colors.black;
+    final lineColor =
+        kind == BtnKind.outline ? Colors.white : (outlined ? context.ink : Colors.transparent);
+    final bgColor = switch (kind) {
+      BtnKind.dark => dark ? C.mint : Colors.black,
+      BtnKind.light => Colors.white,
+      _ => Colors.transparent,
+    };
+    final fgColor = switch (kind) {
+      BtnKind.dark => dark ? Colors.black : Colors.white,
+      BtnKind.light => Colors.black,
+      BtnKind.outline => Colors.white,
+      BtnKind.outlineDark => context.ink,
+    };
+    final text = GoogleFonts.dmSans(
+        fontSize: 16, fontWeight: FontWeight.w700, color: fgColor);
     return SizedBox(
       width: double.infinity,
       child: outlined
@@ -157,7 +259,7 @@ class AppButton extends StatelessWidget {
               onPressed: onPressed,
               style: OutlinedButton.styleFrom(
                   minimumSize: min,
-                  foregroundColor: lineColor,
+                  foregroundColor: fgColor,
                   side: BorderSide(color: lineColor, width: 2),
                   shape: shape),
               child: Text(label, style: text))
@@ -165,8 +267,8 @@ class AppButton extends StatelessWidget {
               onPressed: onPressed,
               style: FilledButton.styleFrom(
                   minimumSize: min,
-                  backgroundColor: kind == BtnKind.dark ? Colors.black : Colors.white,
-                  foregroundColor: kind == BtnKind.dark ? Colors.white : Colors.black,
+                  backgroundColor: bgColor,
+                  foregroundColor: fgColor,
                   shape: shape),
               child: Text(label, style: text)),
     );
@@ -198,7 +300,7 @@ class AppField extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       ExcludeSemantics(
-          child: Text(label, style: sans(14, color: onDark ? Colors.white : C.text2))),
+          child: Text(label, style: sans(14, color: onDark ? Colors.white : context.ink2))),
       const SizedBox(height: 8),
       Semantics(
         label: label,
@@ -208,12 +310,19 @@ class AppField extends StatelessWidget {
           obscureText: obscure,
           keyboardType: keyboard,
           onChanged: onChanged,
-          style: sans(16),
+          style: sans(16, color: onDark ? Colors.black : null),
           decoration: InputDecoration(
             hintText: hint,
-            hintStyle: sans(16, color: _hint),
+            hintStyle: sans(16,
+                color: onDark ? const Color(0xFF6B6B6B) : context.ink2),
             filled: true,
-            fillColor: (onDark || onCard) ? Colors.white : C.grey,
+            fillColor: onDark
+                ? Colors.white
+                : onCard
+                    ? (Theme.of(context).brightness == Brightness.dark
+                        ? context.field
+                        : Colors.white)
+                    : context.field,
             contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
             border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
@@ -246,9 +355,11 @@ class MoneyBox extends StatelessWidget {
           decoration: InputDecoration(
             isDense: true,
             hintText: '₹0',
-            hintStyle: sans(16, color: _hint),
+            hintStyle: sans(16, color: context.ink2),
             filled: true,
-            fillColor: Colors.white,
+            fillColor: Theme.of(context).brightness == Brightness.dark
+                ? context.field
+                : Colors.white,
             contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
             border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
@@ -268,7 +379,7 @@ class PickerField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      ExcludeSemantics(child: Text(label, style: sans(14, color: C.text2))),
+      ExcludeSemantics(child: Text(label, style: sans(14, color: context.ink2))),
       const SizedBox(height: 8),
       Semantics(
         button: true,
@@ -283,7 +394,7 @@ class PickerField extends StatelessWidget {
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             alignment: Alignment.centerLeft,
-            decoration: BoxDecoration(color: C.grey, borderRadius: BorderRadius.circular(16)),
+            decoration: BoxDecoration(color: context.field, borderRadius: BorderRadius.circular(16)),
             child: Text(value, style: sans(16)),
           ),
         ),
@@ -312,21 +423,24 @@ class Initial extends StatelessWidget {
 
 /// The one back control used on every drill-down screen.
 class BackLink extends StatelessWidget {
-  const BackLink({super.key, this.color = Colors.black});
-  final Color color;
+  const BackLink({super.key, this.color});
+  final Color? color;
   @override
-  Widget build(BuildContext context) => Align(
-        alignment: Alignment.centerLeft,
-        child: TextButton.icon(
-          onPressed: () => Navigator.of(context).maybePop(),
-          icon: Icon(Icons.arrow_back, size: 20, color: color),
-          label: Text('Back', style: sans(16, w: FontWeight.w700, color: color)),
-          style: TextButton.styleFrom(
-              minimumSize: const Size(48, 48),
-              padding: const EdgeInsets.only(right: 12),
-              foregroundColor: color),
-        ),
-      );
+  Widget build(BuildContext context) {
+    final c = color ?? context.ink;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton.icon(
+        onPressed: () => Navigator.of(context).maybePop(),
+        icon: Icon(Icons.arrow_back, size: 20, color: c),
+        label: Text('Back', style: sans(16, w: FontWeight.w700, color: c)),
+        style: TextButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            padding: const EdgeInsets.only(right: 12),
+            foregroundColor: c),
+      ),
+    );
+  }
 }
 
 class BottomNav extends StatelessWidget {
@@ -390,6 +504,7 @@ class Pill extends StatelessWidget {
   final bool dashed;
   @override
   Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return Semantics(
       button: true,
       selected: selected,
@@ -401,14 +516,18 @@ class Pill extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: selected ? Colors.black : (dashed ? Colors.white : C.grey),
+            color: selected
+                ? (dark ? C.mint : Colors.black)
+                : (dashed ? context.card : context.field),
             borderRadius: BorderRadius.circular(22),
-            border: dashed ? Border.all(color: C.forest, width: 2) : null,
+            border: dashed ? Border.all(color: context.accent, width: 2) : null,
           ),
           child: Text(label,
               style: sans(13,
                   w: FontWeight.w700,
-                  color: selected ? Colors.white : (dashed ? C.forest : Colors.black))),
+                  color: selected
+                      ? (dark ? Colors.black : Colors.white)
+                      : (dashed ? context.accent : context.ink))),
         ),
       ),
     );
@@ -461,13 +580,13 @@ class DonutChart extends StatelessWidget {
       this.semanticLabel = 'Chart',
       this.size = 140,
       this.stroke = 14,
-      this.track = const Color(0xFFE4E4E4)});
+      this.track});
   final List<DonutSeg> segments;
   final Widget center;
   final String semanticLabel;
   final double size;
   final double stroke;
-  final Color track;
+  final Color? track;
 
   @override
   Widget build(BuildContext context) {
@@ -479,7 +598,7 @@ class DonutChart extends StatelessWidget {
           width: size,
           height: size,
           child: CustomPaint(
-            painter: _DonutPainter(segments, track, stroke),
+            painter: _DonutPainter(segments, track ?? context.line, stroke),
             child: Center(child: center),
           ),
         ),
@@ -494,14 +613,15 @@ class LimitBar extends StatelessWidget {
   final double ratio;
   @override
   Widget build(BuildContext context) {
-    final color = ratio > 1 ? C.danger : (ratio > 0.8 ? const Color(0xFFE8A317) : C.mint);
+    final color =
+        ratio > 1 ? context.dangerColor : (ratio > 0.8 ? const Color(0xFFE8A317) : C.mint);
     return ExcludeSemantics(
       child: ClipRRect(
         borderRadius: BorderRadius.circular(3),
         child: LinearProgressIndicator(
           value: ratio.clamp(0.0, 1.0).toDouble(),
           minHeight: 6,
-          backgroundColor: const Color(0xFFDADADA),
+          backgroundColor: context.line,
           valueColor: AlwaysStoppedAnimation<Color>(color),
         ),
       ),
@@ -540,10 +660,10 @@ class CategoryProgressRow extends StatelessWidget {
             const SizedBox(height: 4),
             spent > lim
                 ? Text('Over by ${rupees(spent - lim)}',
-                    style: sans(12, w: FontWeight.w700, color: C.danger))
-                : Text('${rupees(lim - spent)} left', style: sans(12, color: C.text2)),
+                    style: sans(12, w: FontWeight.w700, color: context.dangerColor))
+                : Text('${rupees(lim - spent)} left', style: sans(12, color: context.ink2)),
           ] else
-            Text('No limit set', style: sans(12, color: C.text2)),
+            Text('No limit set', style: sans(12, color: context.ink2)),
         ]),
       ),
       if (trailing != null) ...[const SizedBox(width: 10), trailing!],
@@ -573,6 +693,7 @@ class MonthPicker extends StatelessWidget {
     }
     final r = await showModalBottomSheet<DateTime>(
       context: context,
+      backgroundColor: context.bg,
       builder: (ctx) => SafeArea(
         child: ListView(shrinkWrap: true, children: [
           for (final x in months)
@@ -590,7 +711,7 @@ class MonthPicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      decoration: BoxDecoration(color: C.grey, borderRadius: BorderRadius.circular(16)),
+      decoration: BoxDecoration(color: context.field, borderRadius: BorderRadius.circular(16)),
       child: Row(children: [
         IconButton(
           tooltip: 'Previous month',
@@ -648,7 +769,7 @@ class CategoryChooser extends StatelessWidget {
     return Wrap(spacing: 8, runSpacing: 8, children: [
       for (final id in shown)
         Pill(state.catName(id), selected: id == selectedId, onTap: () => onSelected(id)),
-      Pill('More ▸', dashed: true, onTap: () async {
+      Pill('More', dashed: true, onTap: () async {
         final c = await showCategoryPicker(context, state);
         if (c != null) onSelected(c.id);
       }),
@@ -660,7 +781,7 @@ Future<Category?> showCategoryPicker(BuildContext context, AppState s) {
   return showModalBottomSheet<Category>(
     context: context,
     isScrollControlled: true,
-    backgroundColor: Colors.white,
+    backgroundColor: context.bg,
     shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
     builder: (ctx) => _CategoryPicker(state: s),
@@ -711,9 +832,9 @@ class _CategoryPickerState extends State<_CategoryPicker> {
                   ),
                 if (q.isNotEmpty && !exact)
                   ListTile(
-                    leading: const Icon(Icons.add, color: C.forest),
+                    leading: Icon(Icons.add, color: context.accent),
                     title: Text('Create "$q" as a new category',
-                        style: sans(15, w: FontWeight.w700, color: C.forest)),
+                        style: sans(15, w: FontWeight.w700, color: context.accent)),
                     onTap: () async {
                       final c = await widget.state.addCategory(q);
                       if (context.mounted) Navigator.pop(context, c);
@@ -736,7 +857,7 @@ class SectionLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(left: 4, bottom: 8),
-        child: Semantics(header: true, child: Text(text, style: sans(13, color: C.text2))),
+        child: Semantics(header: true, child: Text(text, style: sans(13, color: context.ink2))),
       );
 }
 
@@ -749,10 +870,10 @@ class SectionCard extends StatelessWidget {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      decoration: BoxDecoration(color: C.grey, borderRadius: BorderRadius.circular(20)),
+      decoration: BoxDecoration(color: context.card, borderRadius: BorderRadius.circular(20)),
       child: Column(children: [
         for (var i = 0; i < rows.length; i++) ...[
-          if (i > 0) const Divider(height: 1, thickness: 1, color: Color(0xFFDADADA)),
+          if (i > 0) Divider(height: 1, thickness: 1, color: context.line),
           Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: rows[i]),
         ],
       ]),
@@ -771,7 +892,7 @@ class SettingRow extends StatelessWidget {
     final isSwitch = trailing is Switch;
     final text = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(title, style: sans(15)),
-      if (sub != null) Text(sub!, style: sans(13, color: C.text2)),
+      if (sub != null) Text(sub!, style: sans(13, color: context.ink2)),
     ]);
     return Row(children: [
       Expanded(child: isSwitch ? ExcludeSemantics(child: text) : text),
@@ -850,12 +971,14 @@ class _LevelSliderState extends State<LevelSlider> {
                 decoration: InputDecoration(
                   isDense: true,
                   filled: true,
-                  fillColor: Colors.white,
+                  fillColor: Theme.of(context).brightness == Brightness.dark
+                      ? context.field
+                      : Colors.white,
                   suffixText: '%',
                   contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
                   border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(10),
-                      borderSide: const BorderSide(color: Colors.black, width: 2)),
+                      borderSide: BorderSide(color: context.ink, width: 2)),
                 ),
               ),
             ),
@@ -875,12 +998,12 @@ class _LevelSliderState extends State<LevelSlider> {
         ),
       ),
       Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-        Text('10%', style: sans(12, color: C.text2)),
-        Text('100%', style: sans(12, color: C.text2)),
+        Text('10%', style: sans(12, color: context.ink2)),
+        Text('100%', style: sans(12, color: context.ink2)),
       ]),
       if (widget.helper != null) ...[
         const SizedBox(height: 6),
-        Text(widget.helper!, style: sans(13, w: FontWeight.w700, color: C.forest)),
+        Text(widget.helper!, style: sans(13, w: FontWeight.w700, color: context.accent)),
       ],
     ]);
   }
@@ -905,12 +1028,12 @@ class StepDots extends StatelessWidget {
               height: 6,
               margin: const EdgeInsets.only(right: 6),
               decoration: BoxDecoration(
-                  color: i < step ? C.forest : const Color(0xFFDADADA),
+                  color: i < step ? context.accent : context.line,
                   borderRadius: BorderRadius.circular(3)),
             ),
         ]),
         const SizedBox(height: 8),
-        Text('Step $step of $total', style: sans(13, color: C.text2)),
+        Text('Step $step of $total', style: sans(13, color: context.ink2)),
       ]),
     );
   }

@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 import '../app_state.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets.dart';
 
-Widget _page(Widget child, {Color bg = Colors.white}) => Scaffold(
+Widget _page(Widget child, {Color? bg}) => Scaffold(
       backgroundColor: bg,
       body: Column(children: [
         const TopBar(),
@@ -13,10 +15,10 @@ Widget _page(Widget child, {Color bg = Colors.white}) => Scaffold(
     );
 
 /// Big centred amount box used on the Pay and Add manually screens.
-Widget _amountBox(TextEditingController c, String caption) => GreyCard(
+Widget _amountBox(BuildContext context, TextEditingController c, String caption) => GreyCard(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
       child: Column(children: [
-        ExcludeSemantics(child: Text(caption, style: sans(13, color: C.text2))),
+        ExcludeSemantics(child: Text(caption, style: sans(13, color: context.ink2))),
         Semantics(
           label: 'Amount in rupees. $caption',
           textField: true,
@@ -39,7 +41,13 @@ Widget _amountBox(TextEditingController c, String caption) => GreyCard(
 
 // ---------------------------------------------------------------- Scan
 
-/// Web build: paste a UPI link or ID instead of using the camera.
+/// Where a scanned (or typed) UPI code goes next: straight to step 2 when the
+/// code already has an amount, otherwise to step 1 to type it.
+Widget _nextStep(Draft d) => (d.amount != null && d.amount! > 0)
+    ? PayScreen(draft: d, amount: d.amount!, amountLocked: true)
+    : AmountScreen(draft: d);
+
+/// Camera scanner. If the camera is not available, "Enter UPI ID manually" still works.
 class ScanScreen extends StatefulWidget {
   const ScanScreen({super.key});
   @override
@@ -47,55 +55,130 @@ class ScanScreen extends StatefulWidget {
 }
 
 class _ScanScreenState extends State<ScanScreen> {
-  final _ctrl = TextEditingController();
+  final MobileScannerController _camera = MobileScannerController(
+    formats: const [BarcodeFormat.qrCode],
+    detectionSpeed: DetectionSpeed.noDuplicates,
+  );
+  bool _busy = false;
+  DateTime? _lastWarn;
 
   @override
   void dispose() {
-    _ctrl.dispose();
+    _camera.dispose();
     super.dispose();
   }
 
-  void _go(Draft d) => Navigator.of(context)
-      .push(MaterialPageRoute(builder: (_) => PayScreen(draft: d)));
+  Future<void> _open(Draft d) async {
+    if (_busy) return;
+    _busy = true;
+    try {
+      await _camera.stop();
+    } catch (_) {}
+    if (!mounted) return;
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => _nextStep(d)));
+    if (!mounted) return;
+    _busy = false;
+    try {
+      await _camera.start();
+    } catch (_) {}
+  }
+
+  void _onDetect(BarcodeCapture capture) {
+    if (_busy) return;
+    var sawOther = false;
+    for (final b in capture.barcodes) {
+      final raw = b.rawValue;
+      if (raw == null) continue;
+      if (raw.toLowerCase().startsWith('upi://')) {
+        _open(parseUpi(raw));
+        return;
+      }
+      sawOther = true;
+    }
+    final now = DateTime.now();
+    if (sawOther && (_lastWarn == null || now.difference(_lastWarn!) > const Duration(seconds: 3))) {
+      _lastWarn = now;
+      toast('That QR code is not a UPI payment code.');
+    }
+  }
+
+  Future<void> _manual() async {
+    final c = TextEditingController();
+    final text = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: context.bg,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(24, 24, 24, 24 + MediaQuery.of(ctx).viewInsets.bottom),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Semantics(header: true, child: Text('Enter UPI ID', style: serif(26))),
+          const SizedBox(height: 12),
+          AppField(
+              label: 'UPI ID or UPI link',
+              controller: c,
+              hint: 'name@bank or upi://pay?...',
+              keyboard: TextInputType.emailAddress),
+          const SizedBox(height: 16),
+          AppButton('Continue', onPressed: () => Navigator.pop(ctx, c.text.trim())),
+        ]),
+      ),
+    );
+    if (text == null || text.isEmpty) return;
+    final ok = text.toLowerCase().startsWith('upi://') || text.contains('@');
+    if (!ok) {
+      toast('Enter a UPI ID like name@bank, or a upi:// link.');
+      return;
+    }
+    _open(parseUpi(text));
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Column(children: [
-            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-              FilledButton(
-                onPressed: () => Navigator.of(context).pop(),
-                style: FilledButton.styleFrom(
-                    backgroundColor: Colors.white, foregroundColor: Colors.black),
-                child: Text('Close', style: sans(14, w: FontWeight.w700)),
-              ),
-              Text('Scan to pay', style: sans(17, w: FontWeight.w700, color: Colors.white)),
-              const SizedBox(width: 76),
-            ]),
-            const SizedBox(height: 56),
-            SizedBox(width: 260, height: 260, child: CustomPaint(painter: _FramePainter())),
-            const SizedBox(height: 24),
-            Text('Camera scanning comes with the mobile app.\nOn web, paste a UPI link or UPI ID.',
-                textAlign: TextAlign.center, style: sans(16, color: Colors.white)),
-            const SizedBox(height: 24),
-            AppField(
-              label: 'UPI link or UPI ID',
-              controller: _ctrl,
-              onDark: true,
-              hint: 'upi://pay?pa=name@bank&pn=Shop   or   name@bank',
-            ),
-            const SizedBox(height: 16),
-            AppButton('Continue', kind: BtnKind.light, onPressed: () => _go(parseUpi(_ctrl.text))),
-            const SizedBox(height: 12),
-            AppButton('Enter details manually',
-                kind: BtnKind.outline, onPressed: () => _go(const Draft())),
-          ]),
+      body: Stack(children: [
+        Positioned.fill(
+          child: Semantics(
+            label: 'Camera view for scanning a UPI QR code',
+            child: MobileScanner(controller: _camera, onDetect: _onDetect),
+          ),
         ),
-      ),
+        const Positioned.fill(child: ColoredBox(color: Color(0x55000000))),
+        SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(children: [
+              Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                FilledButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  style: FilledButton.styleFrom(
+                      minimumSize: const Size(76, 48),
+                      backgroundColor: Colors.white,
+                      foregroundColor: Colors.black),
+                  child: Text('Close', style: sans(14, w: FontWeight.w700)),
+                ),
+                Semantics(
+                    header: true,
+                    child: Text('Scan to pay', style: sans(17, w: FontWeight.w700, color: Colors.white))),
+                const SizedBox(width: 76),
+              ]),
+              const Spacer(),
+              ExcludeSemantics(
+                child: SizedBox(
+                    width: 260, height: 260, child: CustomPaint(painter: _FramePainter())),
+              ),
+              const SizedBox(height: 24),
+              Text('Align the UPI QR code inside the frame',
+                  textAlign: TextAlign.center,
+                  style: sans(17, w: FontWeight.w700, color: Colors.white)),
+              const Spacer(),
+              AppButton('Enter UPI ID manually', kind: BtnKind.outline, onPressed: _manual),
+            ]),
+          ),
+        ),
+      ]),
     );
   }
 }
@@ -135,149 +218,294 @@ class _FramePainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
-// ----------------------------------------------------------------- Pay
+Widget _appRow(
+        BuildContext context, String name, bool selected, VoidCallback onTap) =>
+    Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: name,
+        excludeSemantics: true,
+        onTap: onTap,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 52),
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(
+              color: context.field,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                  color: selected ? context.ink : context.field, width: 2),
+            ),
+            child: Row(children: [
+              Icon(selected ? Icons.radio_button_checked : Icons.radio_button_off, size: 22),
+              const SizedBox(width: 12),
+              Text(name, style: sans(15, w: FontWeight.w700)),
+            ]),
+          ),
+        ),
+      ),
+    );
 
-/// After scanning: amount, category and UPI app on ONE screen.
-class PayScreen extends StatefulWidget {
-  const PayScreen({super.key, required this.draft});
+// ----------------------------------------------------------- Step 1: Amount
+
+Widget _stepHeader(BuildContext context, int step) => Padding(
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+      child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+        const BackLink(),
+        Text('Step $step of 2', style: sans(13, color: context.ink2)),
+      ]),
+    );
+
+/// Step 1 after a scan: how much? The number keyboard opens by itself and the
+/// Continue button stays above it.
+class AmountScreen extends StatefulWidget {
+  const AmountScreen({super.key, required this.draft});
   final Draft draft;
+  @override
+  State<AmountScreen> createState() => _AmountScreenState();
+}
+
+class _AmountScreenState extends State<AmountScreen> {
+  final _amount = TextEditingController();
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    super.dispose();
+  }
+
+  String get _name => widget.draft.payee.isNotEmpty ? widget.draft.payee : widget.draft.upiId;
+
+  void _continue() {
+    final v = parseMoney(_amount.text);
+    if (v == null || v <= 0) {
+      toast('Enter the amount you are paying.');
+      return;
+    }
+    Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => PayScreen(draft: widget.draft, amount: v)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      resizeToAvoidBottomInset: true,
+      body: Column(children: [
+        const TopBar(),
+        _stepHeader(context, 1),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(24, 20, 24, 0),
+            child: Column(children: [
+              Initial(_name.isEmpty ? '?' : _name, size: 56),
+              const SizedBox(height: 8),
+              Text(_name.isEmpty ? 'Merchant' : _name,
+                  textAlign: TextAlign.center, style: sans(18, w: FontWeight.w700)),
+              if (widget.draft.upiId.isNotEmpty && widget.draft.payee.isNotEmpty)
+                Text(widget.draft.upiId, style: sans(14, color: context.ink2)),
+              const SizedBox(height: 22),
+              Semantics(
+                label: 'Amount in rupees',
+                textField: true,
+                child: TextField(
+                  controller: _amount,
+                  autofocus: true,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => _continue(),
+                  textAlign: TextAlign.center,
+                  style: serif(60),
+                  cursorColor: context.ink,
+                  cursorWidth: 3,
+                  decoration: InputDecoration(
+                    border: InputBorder.none,
+                    hintText: '0',
+                    hintStyle: serif(60, color: const Color(0xFF8A8A8A)),
+                    prefixText: '₹',
+                    prefixStyle: serif(60),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text('Enter the amount you are paying',
+                  style: sans(14, color: context.ink2)),
+              const SizedBox(height: 16),
+            ]),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+          child: AppButton('Continue', onPressed: _continue),
+        ),
+      ]),
+    );
+  }
+}
+
+// ------------------------------------------------- Step 2: Category and app
+
+/// Step 2: category and UPI app, with last-used choices already selected.
+class PayScreen extends StatefulWidget {
+  const PayScreen(
+      {super.key, required this.draft, required this.amount, this.amountLocked = false});
+  final Draft draft;
+  final double amount;
+  final bool amountLocked; // the QR already carried the amount
   @override
   State<PayScreen> createState() => _PayScreenState();
 }
 
 class _PayScreenState extends State<PayScreen> {
-  static const apps = ['Google Pay', 'PhonePe', 'Paytm', 'BHIM UPI', 'Amazon Pay', 'Other UPI app'];
-  late final TextEditingController _payee;
-  late final TextEditingController _amount;
+  static const apps = ['Google Pay', 'PhonePe', 'Paytm', 'BHIM UPI', 'Amazon Pay', 'Other bank app'];
   String? _catId;
-  String _app = apps.first;
+  String? _app;
 
-  @override
-  void initState() {
-    super.initState();
-    _payee = TextEditingController(text: widget.draft.payee);
-    final a = widget.draft.amount;
-    _amount = TextEditingController(
-        text: a == null ? '' : (a == a.roundToDouble() ? a.round().toString() : a.toString()));
-  }
-
-  @override
-  void dispose() {
-    _payee.dispose();
-    _amount.dispose();
-    super.dispose();
-  }
+  String get _name => widget.draft.payee.isNotEmpty ? widget.draft.payee : widget.draft.upiId;
 
   Future<void> _moreApps() async {
+    var pick = _app ?? apps.first;
     final r = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: Colors.white,
+      isScrollControlled: true,
+      backgroundColor: context.bg,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-      builder: (ctx) => SafeArea(
-        child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(24), children: [
-          Text('Choose UPI app', style: serif(26)),
-          const SizedBox(height: 12),
-          for (final a in apps)
-            ListTile(
-              title: Text(a, style: sans(16, w: FontWeight.w700)),
-              trailing: a == _app ? const Icon(Icons.check, color: C.forest) : null,
-              onTap: () => Navigator.pop(ctx, a),
-            ),
-        ]),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Semantics(header: true, child: Text('Choose UPI app', style: serif(26))),
+              const SizedBox(height: 6),
+              Text('Apps installed on this phone.', style: sans(14, color: ctx.ink2)),
+              const SizedBox(height: 12),
+              for (final a in apps)
+                _appRow(ctx, a, a == pick, () => setS(() => pick = a)),
+              const SizedBox(height: 8),
+              AppButton('Done', onPressed: () => Navigator.pop(ctx, pick)),
+            ]),
+          ),
+        ),
       ),
     );
     if (r != null) setState(() => _app = r);
   }
 
-  void _continue(AppState s) {
-    final amount = parseMoney(_amount.text);
-    if (amount == null || amount <= 0) {
-      toast('Enter the amount you are paying.');
-      return;
-    }
+  void _pay(AppState s) {
     final e = Expense(
       id: DateTime.now().microsecondsSinceEpoch.toString(),
-      amount: amount,
+      amount: widget.amount,
       categoryId: _catId ?? s.categories.first.id,
-      payee: _payee.text.trim(),
+      payee: _name,
       upiId: widget.draft.upiId,
-      upiApp: _app,
+      upiApp: _app ?? apps.first,
       method: 'UPI',
       note: '',
       status: kPending,
       createdAt: DateTime.now(), // time the payment was started
     );
-    // On mobile, launch the UPI app here (url_launcher / a UPI package) first.
+    // On mobile, launch the UPI app here (a UPI package) before the waiting screen.
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => ProcessingScreen(expense: e)));
   }
 
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
-    final suggested = s.payeeCategory[_payee.text.trim()];
+    final suggested = s.payeeCategory[_name];
     _catId ??= suggested ?? s.categories.first.id;
+    _app ??= apps.contains(s.lastUpiApp) ? s.lastUpiApp : apps.first;
     final cat = s.catById(_catId!);
     final lim = cat?.limit ?? 0;
     final left = lim - s.spentIn(_catId!, DateTime.now());
+    final hint = [
+      if (suggested != null && suggested == _catId) 'Last used for $_name',
+      if (lim > 0)
+        left >= 0
+            ? '${rupees(left)} left of ${rupees(lim)} this month'
+            : 'over its limit by ${rupees(-left)} this month',
+    ].join(' · ');
     final visibleApps = apps.take(2).toList();
-    if (!visibleApps.contains(_app)) visibleApps.add(_app);
+    if (!visibleApps.contains(_app)) visibleApps.add(_app!);
 
-    return _page(ListView(padding: const EdgeInsets.all(24), children: [
-      const BackLink(),
-      Center(
-        child: Column(children: [
-          Initial(_payee.text.isEmpty ? '?' : _payee.text, size: 56),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: 260,
-            child: TextField(
-              controller: _payee,
-              textAlign: TextAlign.center,
-              onChanged: (_) => setState(() {}),
-              style: sans(18, w: FontWeight.w700),
-              decoration: const InputDecoration(
-                  border: InputBorder.none, hintText: 'Paid to (shop or person)'),
+    return Scaffold(
+      body: Column(children: [
+        const TopBar(),
+        _stepHeader(context, 2),
+        Expanded(
+          child: ListView(padding: const EdgeInsets.fromLTRB(24, 12, 24, 12), children: [
+            GreyCard(
+              padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
+              child: Row(children: [
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Paying $_name', style: sans(13, color: context.ink2)),
+                    Text(rupees(widget.amount), style: serif(28)),
+                    if (widget.amountLocked)
+                      Text('Amount set by the shop',
+                          style: sans(13, color: context.ink2)),
+                  ]),
+                ),
+                if (!widget.amountLocked)
+                  TextButton(
+                    style: TextButton.styleFrom(minimumSize: const Size(56, 48)),
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: Text('Edit',
+                        style: sans(15, w: FontWeight.w700, color: context.accent)),
+                  ),
+              ]),
             ),
-          ),
-          if (widget.draft.upiId.isNotEmpty)
-            Text(widget.draft.upiId, style: sans(14, color: C.text2)),
-        ]),
-      ),
-      const SizedBox(height: 12),
-      _amountBox(_amount, 'Enter the amount you are paying'),
-      const SizedBox(height: 16),
-      Text('Category', style: sans(14, w: FontWeight.w700, color: C.text2)),
-      const SizedBox(height: 8),
-      CategoryChooser(
-          state: s,
-          selectedId: _catId!,
-          suggestedId: suggested,
-          onSelected: (id) => setState(() => _catId = id)),
-      if (lim > 0) ...[
-        const SizedBox(height: 8),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration:
-              BoxDecoration(color: C.tint, borderRadius: BorderRadius.circular(12)),
-          child: Text(
-              left >= 0
-                  ? '${cat!.name}: ${rupees(left)} left of ${rupees(lim)} this month'
-                  : '${cat!.name}: over its limit by ${rupees(-left)}',
-              style: sans(13, w: FontWeight.w700, color: left >= 0 ? C.forest : C.danger)),
+            const SizedBox(height: 18),
+            Padding(
+              padding: const EdgeInsets.only(left: 2, bottom: 8),
+              child: Semantics(
+                  header: true,
+                  child: Text('Category', style: sans(13, color: context.ink2))),
+            ),
+            CategoryChooser(
+                state: s,
+                selectedId: _catId!,
+                suggestedId: suggested,
+                onSelected: (id) => setState(() => _catId = id)),
+            if (hint.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text(hint,
+                  style: sans(13,
+                      w: FontWeight.w700,
+                      color: left >= 0 || lim == 0
+                          ? context.accent
+                          : context.dangerColor)),
+            ],
+            const SizedBox(height: 18),
+            Padding(
+              padding: const EdgeInsets.only(left: 2, bottom: 8),
+              child: Semantics(
+                  header: true,
+                  child: Text('Pay with', style: sans(13, color: context.ink2))),
+            ),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final a in visibleApps)
+                Pill(a, selected: a == _app, onTap: () => setState(() => _app = a)),
+              Pill('More apps', dashed: true, onTap: _moreApps),
+            ]),
+            const SizedBox(height: 10),
+            Text(
+                _app == s.lastUpiApp
+                    ? 'Last used. You will finish paying in $_app.'
+                    : 'You will finish paying in $_app.',
+                style: sans(13, color: context.ink2)),
+          ]),
         ),
-      ],
-      const SizedBox(height: 16),
-      Text('Pay with', style: sans(14, w: FontWeight.w700, color: C.text2)),
-      const SizedBox(height: 8),
-      Wrap(spacing: 8, runSpacing: 8, children: [
-        for (final a in visibleApps)
-          Pill(a, selected: a == _app, onTap: () => setState(() => _app = a)),
-        Pill('More apps ▸', dashed: true, onTap: _moreApps),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+          child: AppButton('Pay now', onPressed: () => _pay(s)),
+        ),
       ]),
-      const SizedBox(height: 24),
-      AppButton('Pay now', onPressed: () => _continue(s)),
-    ]));
+    );
   }
 }
 
@@ -310,11 +538,13 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-            const SizedBox(
+            SizedBox(
                 width: 96,
                 height: 96,
                 child: CircularProgressIndicator(
-                    strokeWidth: 10, color: C.forest, semanticsLabel: 'Waiting for payment')),
+                    strokeWidth: 10,
+                    color: context.accent,
+                    semanticsLabel: 'Waiting for payment')),
             const SizedBox(height: 28),
             Semantics(
                 header: true,
@@ -322,7 +552,7 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
                     textAlign: TextAlign.center, style: serif(30))),
             const SizedBox(height: 10),
             Text('Finish paying in ${widget.expense.upiApp}, then come back.\nWe are checking the result.',
-                textAlign: TextAlign.center, style: sans(16, color: C.text2)),
+                textAlign: TextAlign.center, style: sans(16, color: context.ink2)),
           ]),
         ),
       ),
@@ -377,7 +607,9 @@ class ConfirmScreen extends StatelessWidget {
               width: 72,
               height: 72,
               decoration: const BoxDecoration(color: C.mint, shape: BoxShape.circle),
-              child: Center(child: Text('?', style: sans(36, w: FontWeight.w700))),
+              child: Center(
+                  child: Text('?',
+                      style: sans(36, w: FontWeight.w700, color: Colors.black))),
             ),
           ),
         ),
@@ -387,7 +619,7 @@ class ConfirmScreen extends StatelessWidget {
             child: Text('Did the payment go through?',
                 textAlign: TextAlign.center, style: serif(32, color: Colors.white))),
         const SizedBox(height: 10),
-        Text('Confirm so we record it correctly.',
+        Text('You are back from the UPI app.',
             textAlign: TextAlign.center, style: sans(16, color: const Color(0xFFC9C9C9))),
         const SizedBox(height: 20),
         Container(
@@ -401,8 +633,6 @@ class ConfirmScreen extends StatelessWidget {
             _row('Category', s.catName(expense.categoryId)),
             const SizedBox(height: 12),
             _row('UPI app', expense.upiApp),
-            const SizedBox(height: 12),
-            _row('Time', '${dateLabel(expense.createdAt)}, ${timeLabel(expense.createdAt)}'),
           ]),
         ),
         const SizedBox(height: 24),
@@ -414,7 +644,10 @@ class ConfirmScreen extends StatelessWidget {
           child: TextButton(
             style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
             onPressed: () => _finish(context, kPending),
-            child: Text('Decide later', style: sans(15, w: FontWeight.w700, color: C.mint)),
+            child: Text.rich(TextSpan(style: sans(15, color: Colors.white), children: [
+              const TextSpan(text: 'Not sure? '),
+              TextSpan(text: 'Decide later', style: sans(15, w: FontWeight.w700, color: C.mint)),
+            ])),
           ),
         ),
       ]),
@@ -448,7 +681,7 @@ void _showReceipt(BuildContext context, AppState s, Expense e) {
   Widget row(String a, String b) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          Text(a, style: sans(14, color: C.text2)),
+          Text(a, style: sans(14, color: context.ink2)),
           Flexible(child: Text(b, textAlign: TextAlign.end, style: sans(14, w: FontWeight.w700))),
         ]),
       );
@@ -463,7 +696,8 @@ void _showReceipt(BuildContext context, AppState s, Expense e) {
         row('Paid with', e.upiApp.isEmpty ? e.method : '${e.method} · ${e.upiApp}'),
         row('Date and time', '${dateLabel(e.createdAt)}, ${timeLabel(e.createdAt)}'),
         const SizedBox(height: 10),
-        Text('This is your own record, not a bank receipt.', style: sans(12, color: C.text2)),
+        Text('This is your own record, not a bank receipt.',
+            style: sans(12, color: ctx.ink2)),
       ]),
       actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
     ),
@@ -658,7 +892,7 @@ class _AddManualScreenState extends State<AddManualScreen> {
       const BackLink(),
       Text('Add expense', style: serif(30)),
       const SizedBox(height: 12),
-      _amountBox(_amount, 'Amount'),
+      _amountBox(context, _amount, 'Amount'),
       const SizedBox(height: 12),
       AppField(
           label: 'Paid to (optional)',
@@ -669,7 +903,7 @@ class _AddManualScreenState extends State<AddManualScreen> {
             if (c != null) setState(() => _catId = c);
           }),
       const SizedBox(height: 16),
-      Text('Category', style: sans(14, w: FontWeight.w700, color: C.text2)),
+      Text('Category', style: sans(14, w: FontWeight.w700, color: context.ink2)),
       const SizedBox(height: 8),
       CategoryChooser(
           state: s,
@@ -677,7 +911,7 @@ class _AddManualScreenState extends State<AddManualScreen> {
           suggestedId: suggested,
           onSelected: (id) => setState(() => _catId = id)),
       const SizedBox(height: 16),
-      Text('Payment method', style: sans(14, w: FontWeight.w700, color: C.text2)),
+      Text('Payment method', style: sans(14, w: FontWeight.w700, color: context.ink2)),
       const SizedBox(height: 8),
       Wrap(spacing: 8, runSpacing: 8, children: [
         for (final m in kMethods)

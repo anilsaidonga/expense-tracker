@@ -5,7 +5,6 @@ import '../theme.dart';
 import '../widgets.dart';
 
 Widget _page(Widget child) => Scaffold(
-      backgroundColor: Colors.white,
       body: Column(children: [
         const TopBar(),
         Expanded(child: child),
@@ -27,13 +26,18 @@ class NotificationsScreen extends StatelessWidget {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
           title: const Text('Get alerts by email'),
-          content: TextField(
-            controller: c,
-            autofocus: true,
-            keyboardType: TextInputType.emailAddress,
-            decoration: InputDecoration(
-                labelText: 'Email address', hintText: 'name@example.com', errorText: err),
-          ),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('We will email this address when a budget alert fires.',
+                style: sans(14, color: ctx.ink2)),
+            const SizedBox(height: 12),
+            TextField(
+              controller: c,
+              autofocus: true,
+              keyboardType: TextInputType.emailAddress,
+              decoration: InputDecoration(
+                  labelText: 'Email address', hintText: 'name@example.com', errorText: err),
+            ),
+          ]),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
             TextButton(
@@ -69,6 +73,9 @@ class NotificationsScreen extends StatelessWidget {
         builder: (ctx, setS) => AlertDialog(
           title: const Text('Get alerts on WhatsApp'),
           content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('We will message this number when a budget alert fires.',
+                style: sans(14, color: ctx.ink2)),
+            const SizedBox(height: 12),
             TextField(
               controller: c,
               autofocus: true,
@@ -109,10 +116,11 @@ class NotificationsScreen extends StatelessWidget {
     if (r != null) await s.setChannels(waOn: true, waNumber: r);
   }
 
-  Widget _change(VoidCallback onTap) => TextButton(
+  Widget _change(BuildContext context, VoidCallback onTap) => TextButton(
         onPressed: onTap,
         style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-        child: Text('Change', style: sans(14, w: FontWeight.w700, color: C.forest)),
+        child: Text('Change',
+            style: sans(14, w: FontWeight.w700, color: context.accent)),
       );
 
   @override
@@ -123,7 +131,7 @@ class NotificationsScreen extends StatelessWidget {
       Text('Notifications', style: serif(30)),
       const SizedBox(height: 6),
       Text('Defaults for all categories. Any category can use its own level.',
-          style: sans(15, color: C.text2)),
+          style: sans(15, color: context.ink2)),
       const SizedBox(height: 20),
       const SectionLabel('Category alerts'),
       SectionCard(rows: [
@@ -173,7 +181,7 @@ class NotificationsScreen extends StatelessWidget {
           title: 'Email',
           sub: s.emailAlerts ? 'Sends to ${s.alertEmail}' : 'Get alerts by email',
           trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-            if (s.emailAlerts) _change(() => _email(context, s, true)),
+            if (s.emailAlerts) _change(context, () => _email(context, s, true)),
             Semantics(
                 label: 'Email alerts',
                 child: Switch(value: s.emailAlerts, onChanged: (v) => _email(context, s, v))),
@@ -183,7 +191,7 @@ class NotificationsScreen extends StatelessWidget {
           title: 'WhatsApp',
           sub: s.whatsappAlerts ? 'Sends to ${s.whatsappNumber}' : 'Add your number to turn on',
           trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-            if (s.whatsappAlerts) _change(() => _whatsapp(context, s, true)),
+            if (s.whatsappAlerts) _change(context, () => _whatsapp(context, s, true)),
             Semantics(
                 label: 'WhatsApp alerts',
                 child: Switch(
@@ -193,7 +201,7 @@ class NotificationsScreen extends StatelessWidget {
       ]),
       const SizedBox(height: 12),
       Text('Your email and WhatsApp choices are saved. Messages start once the cloud service is connected.',
-          style: sans(13, color: C.text2)),
+          style: sans(13, color: context.ink2)),
     ]));
   }
 }
@@ -209,9 +217,10 @@ class AlertsScreen extends StatelessWidget {
       const BackLink(),
       Text('Alerts', style: serif(30)),
       const SizedBox(height: 6),
-      Text('Your recent budget alerts.', style: sans(15, color: C.text2)),
+      Text('Your recent budget alerts.', style: sans(15, color: context.ink2)),
       const SizedBox(height: 16),
-      if (s.alertLog.isEmpty) Text('No alerts yet.', style: sans(16, color: C.text2)),
+      if (s.alertLog.isEmpty)
+        Text('No alerts yet.', style: sans(16, color: context.ink2)),
       for (final a in s.alertLog)
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
@@ -220,7 +229,8 @@ class AlertsScreen extends StatelessWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(a.message, style: sans(15, w: FontWeight.w700)),
               const SizedBox(height: 2),
-              Text('${dateLabel(a.at)}, ${timeLabel(a.at)}', style: sans(13, color: C.text2)),
+              Text('${dateLabel(a.at)}, ${timeLabel(a.at)}',
+                  style: sans(13, color: context.ink2)),
             ]),
           ),
         ),

@@ -90,12 +90,12 @@ class Category {
       );
 }
 
-List<Category> defaultCategories() => const [
-      Category(id: 'food', name: 'Food & Dining'),
-      Category(id: 'travel', name: 'Fuel & Travel'),
-      Category(id: 'shopping', name: 'Shopping'),
-      Category(id: 'bills', name: 'Bills & Utilities'),
-      Category(id: kOtherId, name: 'Others'),
+List<Category> defaultCategories() => [
+      const Category(id: 'food', name: 'Food & Dining'),
+      const Category(id: 'travel', name: 'Fuel & Travel'),
+      const Category(id: 'shopping', name: 'Shopping'),
+      const Category(id: 'bills', name: 'Bills & Utilities'),
+      const Category(id: kOtherId, name: 'Others'),
     ];
 
 class Expense {

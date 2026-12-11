@@ -31,6 +31,7 @@ class AppState extends ChangeNotifier {
   List<AlertEntry> alertLog = [];
   Map<String, String> payeeCategory = {}; // payee -> last used category id
   String lastMethod = 'Cash';
+  String lastUpiApp = 'Google Pay';
 
   // Alert channels. The choice is saved here; sending needs a server later.
   bool emailAlerts = false;
@@ -80,6 +81,7 @@ class AppState extends ChangeNotifier {
       payeeCategory = ((m['payeeCategory'] as Map?) ?? {})
           .map((k, v) => MapEntry(k as String, v as String));
       lastMethod = (m['lastMethod'] as String?) ?? 'Cash';
+      lastUpiApp = (m['lastUpiApp'] as String?) ?? 'Google Pay';
       emailAlerts = (m['emailAlerts'] as bool?) ?? false;
       alertEmail = (m['alertEmail'] as String?) ?? '';
       whatsappAlerts = (m['whatsappAlerts'] as bool?) ?? false;
@@ -112,6 +114,7 @@ class AppState extends ChangeNotifier {
         'alertLog': alertLog.map((a) => a.toJson()).toList(),
         'payeeCategory': payeeCategory,
         'lastMethod': lastMethod,
+        'lastUpiApp': lastUpiApp,
         'emailAlerts': emailAlerts,
         'alertEmail': alertEmail,
         'whatsappAlerts': whatsappAlerts,
@@ -168,6 +171,34 @@ class AppState extends ChangeNotifier {
     gender = genderText ?? gender;
     salary = salaryValue ?? salary;
     location = locationText ?? location;
+    await _commit();
+  }
+
+  /// Edits the details entered at sign-up. Unlike [createProfile], changing the
+  /// mobile number keeps the current expenses and settings.
+  Future<void> updateAccount({
+    required String name,
+    required String mobileNumber,
+    required String emailAddr,
+    required String dobText,
+    required String genderText,
+    double? salaryValue,
+    required String locationText,
+  }) async {
+    final oldEmail = email;
+    fullName = name.trim();
+    mobile = mobileNumber;
+    email = emailAddr.trim();
+    dob = dobText;
+    gender = genderText;
+    salary = salaryValue;
+    location = locationText.trim();
+    // Keep alert emails following the profile email unless the user set a
+    // different address in Notifications.
+    if (alertEmail.isEmpty || alertEmail == oldEmail) {
+      alertEmail = email;
+      if (alertEmail.isEmpty) emailAlerts = false;
+    }
     await _commit();
   }
 
@@ -337,6 +368,7 @@ class AppState extends ChangeNotifier {
     expenses.add(e);
     if (e.payee.isNotEmpty && e.status == kConfirmed) payeeCategory[e.payee] = e.categoryId;
     lastMethod = e.method;
+    if (e.status == kConfirmed && e.upiApp.isNotEmpty) lastUpiApp = e.upiApp;
     final alerts = e.status == kConfirmed ? _checkAlerts(e) : <String>[];
     await _commit();
     return alerts;

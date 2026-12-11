@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import '../app_state.dart';
-import '../models.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'categories_screen.dart';
@@ -9,18 +8,18 @@ import 'categories_screen.dart';
 // replaces the previous one, so going back would only repeat sign-up.
 
 Widget _stepPage(List<Widget> children) => Scaffold(
-      backgroundColor: Colors.white,
       body: Column(children: [
         const TopBar(),
         Expanded(child: ListView(padding: const EdgeInsets.all(24), children: children)),
       ]),
     );
 
-Widget _skip(VoidCallback onTap) => Center(
+Widget _skip(BuildContext context, VoidCallback onTap) => Center(
       child: TextButton(
         onPressed: onTap,
         style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-        child: Text('Skip for now', style: sans(16, w: FontWeight.w700, color: C.forest)),
+        child: Text('Skip for now',
+            style: sans(16, w: FontWeight.w700, color: context.accent)),
       ),
     );
 
@@ -63,7 +62,8 @@ class _AboutScreenState extends State<AboutScreen> {
       const SizedBox(height: 20),
       Semantics(header: true, child: Text('Tell us more about you', style: serif(30))),
       const SizedBox(height: 6),
-      Text('Optional. You can skip this and add it later.', style: sans(15, color: C.text2)),
+      Text('Optional. You can skip this and add it later.',
+          style: sans(15, color: context.ink2)),
       const SizedBox(height: 20),
       PickerField(
         label: 'Date of birth',
@@ -71,7 +71,7 @@ class _AboutScreenState extends State<AboutScreen> {
         onTap: _pick,
       ),
       const SizedBox(height: 16),
-      Semantics(header: true, child: Text('Gender', style: sans(14, color: C.text2))),
+      Semantics(header: true, child: Text('Gender', style: sans(14, color: context.ink2))),
       const SizedBox(height: 8),
       Wrap(spacing: 8, runSpacing: 8, children: [
         for (final g in const ['Male', 'Female', 'Other'])
@@ -82,7 +82,7 @@ class _AboutScreenState extends State<AboutScreen> {
       const SizedBox(height: 24),
       AppButton('Continue', onPressed: _continue),
       const SizedBox(height: 8),
-      _skip(_next),
+      _skip(context, _next),
     ]);
   }
 }
@@ -132,7 +132,8 @@ class _DetailsScreenState extends State<DetailsScreen> {
       const SizedBox(height: 20),
       Semantics(header: true, child: Text('Your monthly details', style: serif(30))),
       const SizedBox(height: 6),
-      Text('Optional. This helps us suggest a budget.', style: sans(15, color: C.text2)),
+      Text('Optional. This helps us suggest a budget.',
+          style: sans(15, color: context.ink2)),
       const SizedBox(height: 20),
       AppField(
           label: 'Monthly salary (₹)',
@@ -144,7 +145,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
       const SizedBox(height: 24),
       AppButton('Continue', onPressed: _continue),
       const SizedBox(height: 8),
-      _skip(_next),
+      _skip(context, _next),
     ]);
   }
 }
